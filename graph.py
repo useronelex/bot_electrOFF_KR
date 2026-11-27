@@ -13,7 +13,7 @@ logger = logging.getLogger("graph")
 _QUEUE = re.compile(r"\d+\.\d+")
 _last_status: str | None = None
 KYIV = ZoneInfo("Europe/Kyiv")
-QUEUES = tuple(q.strip() for q in os.environ.get("QUEUES", "4.2").split(",") if q.strip())
+QUEUES = tuple(q.strip() for q in os.environ.get("QUEUES", "8.1").split(",") if q.strip())
 SOURCE = os.environ.get("SOURCE", "yasno")  # yasno | dtek | telegram
 YASNO_URL = os.environ.get(
     "YASNO_URL", "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/3/dsos/301/planned-outages")
@@ -58,35 +58,14 @@ def normalize(pairs: list[list[int]]) -> list[list[int]]:
 # ──────────────────────────────────────────
 # ДЖЕРЕЛО 1: YASNO API (дані ДТЕК Дніпровських електромереж, без захисту від ботів)
 # ──────────────────────────────────────────
-# З листопада 2026 YASNO віддає плоску нумерацію "1.1".."18.1" замість "1.1".."6.2".
-# Наші мітки (1.1, 1.2, ... 6.2) = порядковий номер підчерги: 4.2 -> 8-ма -> ключ "8.1".
-# ПІДТВЕРДЖЕНО лише 4.2 = "8.1" (звірено з графіком ДТЕК за 27.11.2026); решта — за порядком, треба звірити.
-# Ключі 13.1-18.1 не мають відповідника в наших мітках і пропускаються.
-# Перевизначити: YASNO_QUEUE_MAP="8.1=4.2,7.1=4.1"
-_OLD_LABELS = [f"{g}.{s}" for g in range(1, 7) for s in (1, 2)]
-YASNO_MAP = {f"{i}.1": lbl for i, lbl in enumerate(_OLD_LABELS, 1)}
-for _pair in os.environ.get("YASNO_QUEUE_MAP", "").split(","):
-    if "=" in _pair:
-        _k, _v = (x.strip() for x in _pair.split("=", 1))
-        YASNO_MAP[_k] = _v
-
-
-def _relabel(data: dict) -> dict:
-    """{ключ YASNO: інфо} -> {наша мітка: інфо}. Старий формат (є ключі N.2) лишається без змін."""
-    if any(re.fullmatch(r"\d+\.2", k) for k in data):
-        return {k: v for k, v in data.items() if _QUEUE.fullmatch(k)}
-    return {YASNO_MAP[k]: v for k, v in data.items() if k in YASNO_MAP}
-
-
 def parse_yasno(data: dict) -> tuple[Schedule, Times]:
     global notice, _last_status
-    data = _relabel(data)
     if not any(isinstance(data.get(q), dict) for q in QUEUES):
-        raise RuntimeError(f"YASNO: у відповіді немає черг {QUEUES} (після мапінгу), ключі: {list(data)[:8]}")
+        raise RuntimeError(f"YASNO: у відповіді немає черг {QUEUES}, ключі: {list(data)[:8]}")
     current: Schedule = {}
     times: Times = {}
     for q, info in data.items():
-        if not isinstance(info, dict):
+        if not _QUEUE.fullmatch(q) or not isinstance(info, dict):
             continue
         try:
             updated = datetime.fromisoformat(info["updatedOn"]).timestamp()
